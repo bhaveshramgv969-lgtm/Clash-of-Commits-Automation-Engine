@@ -1,0 +1,6 @@
+{
+  "name": "ClashFlow — Unbreakable CoC Raid Automation Engine",
+  "description": "Fault-tolerant n8n-style visual workflow automation engine for Clash of Clans raid orchestration with step-level checkpointing, chaos recovery, sandboxed JS evaluation, and live battle simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
