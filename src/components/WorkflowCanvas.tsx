@@ -10,6 +10,7 @@ import {
   ShieldX,
   Zap,
 } from 'lucide-react';
+import { GEOMETRY } from '../config/constants';
 import {
   EnginePhase,
   NodeKind,
@@ -19,8 +20,8 @@ import {
   WorkflowTemplate,
 } from '../types/workflow';
 
-export const NODE_WIDTH = 216;
-export const NODE_HEIGHT = 104;
+export const NODE_WIDTH = GEOMETRY.WORKFLOW_NODE_WIDTH;
+export const NODE_HEIGHT = GEOMETRY.WORKFLOW_NODE_HEIGHT;
 
 interface WorkflowCanvasProps {
   templates: WorkflowTemplate[];
@@ -87,17 +88,17 @@ function getPhaseDisplay(phase: EnginePhase): {
 }
 
 function getStateBorderClasses(state: NodeRuntimeState, isSelected: boolean): string {
-  const selectedRing = isSelected ? ' ring-1 ring-zinc-300/60' : '';
+  const selectedRing = isSelected ? ' ring-1 ring-zinc-300/70' : '';
   switch (state) {
     case 'running':
-      return `border-emerald-400 bg-zinc-900/95 shadow-[0_0_24px_rgba(16,185,129,0.28)] ring-2 ring-emerald-500/60`;
+      return 'border-emerald-400 bg-zinc-900/95 shadow-[0_0_24px_rgba(16,185,129,0.28)] ring-2 ring-emerald-500/60';
     case 'done':
       return `border-emerald-500/50 bg-zinc-900/90${selectedRing}`;
     case 'paused':
     case 'recovering':
-      return `border-amber-400 bg-zinc-900/95 shadow-[0_0_22px_rgba(245,158,11,0.25)] ring-2 ring-amber-400/60`;
+      return 'border-amber-400 bg-zinc-900/95 shadow-[0_0_22px_rgba(245,158,11,0.25)] ring-2 ring-amber-400/60';
     case 'blocked':
-      return `border-rose-500 bg-zinc-900/95 shadow-[0_0_22px_rgba(244,63,94,0.28)] ring-2 ring-rose-500/60`;
+      return 'border-rose-500 bg-zinc-900/95 shadow-[0_0_22px_rgba(244,63,94,0.28)] ring-2 ring-rose-500/60';
     default:
       return `border-zinc-800 bg-zinc-900/85 hover:border-zinc-700${selectedRing}`;
   }
@@ -109,7 +110,6 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
   const tx = toNode.x;
   const ty = toNode.y;
 
-  // Special loop-back edge: Condition -> Search (No branch)
   if (edge.branch === 'no') {
     const startX = fx + NODE_WIDTH / 2;
     const startY = fy;
@@ -122,7 +122,6 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
     return { d, labelX, labelY };
   }
 
-  // Yes branch (typically vertical top->bottom or general)
   if (edge.branch === 'yes') {
     const startX = fx + NODE_WIDTH / 2;
     const startY = fy + NODE_HEIGHT;
@@ -135,7 +134,6 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
     return { d, labelX, labelY };
   }
 
-  // Loop back from bottom-left node to top-left node
   if (edge.from === 'node-loop-repeat' && edge.to === 'node-trigger-army') {
     const startX = fx + NODE_WIDTH / 2;
     const startY = fy;
@@ -148,7 +146,6 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
     return { d, labelX, labelY };
   }
 
-  // Horizontal left -> right
   if (tx >= fx) {
     const startX = fx + NODE_WIDTH;
     const startY = fy + NODE_HEIGHT / 2;
@@ -159,7 +156,6 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
     return { d, labelX: (startX + endX) / 2, labelY: (startY + endY) / 2 - 10 };
   }
 
-  // Horizontal right -> left (bottom serpentine row)
   const startX = fx;
   const startY = fy + NODE_HEIGHT / 2;
   const endX = tx + NODE_WIDTH;
@@ -169,6 +165,10 @@ function buildEdgeGeometry(edge: WorkflowEdge, fromNode: WorkflowNode, toNode: W
   return { d, labelX: (startX + endX) / 2, labelY: (startY + endY) / 2 - 10 };
 }
 
+/**
+ * Interactive, WCAG 2.1 AA accessible n8n-style workflow graph builder with
+ * pointer and arrow-key node positioning plus real-time SVG Bezier edge routing.
+ */
 export function WorkflowCanvas({
   templates,
   activeTemplateId,
@@ -210,8 +210,20 @@ export function WorkflowCanvas({
     if (!dragging) return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const nextX = Math.max(12, Math.min(rect.width - NODE_WIDTH - 12, e.clientX - rect.left - dragging.offsetX));
-    const nextY = Math.max(16, Math.min(rect.height - NODE_HEIGHT - 16, e.clientY - rect.top - dragging.offsetY));
+    const nextX = Math.max(
+      GEOMETRY.WORKFLOW_MIN_X,
+      Math.min(
+        rect.width - NODE_WIDTH - GEOMETRY.WORKFLOW_MIN_X,
+        e.clientX - rect.left - dragging.offsetX
+      )
+    );
+    const nextY = Math.max(
+      GEOMETRY.WORKFLOW_MIN_Y,
+      Math.min(
+        rect.height - NODE_HEIGHT - GEOMETRY.WORKFLOW_MIN_Y,
+        e.clientY - rect.top - dragging.offsetY
+      )
+    );
     onMoveNode(dragging.nodeId, Math.round(nextX), Math.round(nextY));
   };
 
@@ -225,28 +237,39 @@ export function WorkflowCanvas({
       onSelectNode(node.id);
       return;
     }
-    const step = e.shiftKey ? 24 : 12;
-    const maxW = (containerRef.current?.clientWidth ?? 800) - NODE_WIDTH - 12;
+    const step = e.shiftKey
+      ? GEOMETRY.WORKFLOW_KEY_SHIFT_STEP_PX
+      : GEOMETRY.WORKFLOW_KEY_STEP_PX;
+    const maxW =
+      (containerRef.current?.clientWidth ?? GEOMETRY.WORKFLOW_CANVAS_MIN_WIDTH) -
+      NODE_WIDTH -
+      GEOMETRY.WORKFLOW_MIN_X;
+
     if (e.key === 'ArrowRight') {
       e.preventDefault();
       onMoveNode(node.id, Math.min(maxW, node.x + step), node.y);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      onMoveNode(node.id, Math.max(12, node.x - step), node.y);
+      onMoveNode(node.id, Math.max(GEOMETRY.WORKFLOW_MIN_X, node.x - step), node.y);
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      onMoveNode(node.id, node.x, Math.min(280, node.y + step));
+      onMoveNode(node.id, node.x, Math.min(GEOMETRY.WORKFLOW_MAX_Y, node.y + step));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      onMoveNode(node.id, node.x, Math.max(16, node.y - step));
+      onMoveNode(node.id, node.x, Math.max(GEOMETRY.WORKFLOW_MIN_Y, node.y - step));
     }
   };
 
   return (
     <section
       aria-label="Visual Workflow Builder"
+      aria-describedby="workflow-canvas-instructions"
       className="flex flex-col border-b border-zinc-800 bg-zinc-950"
     >
+      <p id="workflow-canvas-instructions" className="sr-only">
+        Interactive workflow graph. Use Tab to focus nodes, Enter or Space to inspect a node, and Arrow keys to reposition the focused node. Hold Shift with Arrow keys for larger movement.
+      </p>
+
       {/* Workflow Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 px-4 py-2.5 bg-zinc-900/40">
         <div className="flex flex-wrap items-center gap-2">
@@ -288,7 +311,7 @@ export function WorkflowCanvas({
           <button
             type="button"
             onClick={onResetLayout}
-            aria-label="Reset node positions"
+            aria-label="Snap workflow nodes back to default grid coordinates"
             className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer whitespace-nowrap"
           >
             <RotateCw className="h-3 w-3" aria-hidden="true" />
@@ -297,7 +320,7 @@ export function WorkflowCanvas({
         </div>
       </div>
 
-      {/* Recovery Notice Banner when checkpoint recovery occurs */}
+      {/* Recovery Notice Banner */}
       {recoveryBanner && (
         <div
           role="status"
@@ -314,9 +337,12 @@ export function WorkflowCanvas({
           ref={containerRef}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          className="workflow-grid-bg relative h-[396px] min-w-[810px] w-full select-none overflow-hidden"
+          style={{
+            height: `${GEOMETRY.WORKFLOW_CANVAS_HEIGHT}px`,
+            minWidth: `${GEOMETRY.WORKFLOW_CANVAS_MIN_WIDTH}px`,
+          }}
+          className="workflow-grid-bg relative w-full select-none overflow-hidden"
         >
-          {/* SVG Connecting Edges Layer */}
           <svg
             className="pointer-events-none absolute inset-0 h-full w-full"
             aria-hidden="true"
@@ -419,7 +445,6 @@ export function WorkflowCanvas({
             })}
           </svg>
 
-          {/* Draggable Accessible Workflow Nodes */}
           {nodes.map((node, index) => {
             const state = nodeStates[node.id] ?? 'idle';
             const isSelected = node.id === selectedNodeId;
@@ -431,7 +456,8 @@ export function WorkflowCanvas({
                 role="button"
                 tabIndex={0}
                 aria-pressed={isSelected}
-                aria-label={`Step ${index + 1}, ${getKindLabel(node.kind)}: ${node.title}. Status: ${state}. Press Enter to inspect or Arrow keys to move.`}
+                aria-describedby="workflow-canvas-instructions"
+                aria-label={`Step ${index + 1}, ${getKindLabel(node.kind)}: ${node.title}. Status: ${state}.`}
                 onPointerDown={(e) => handlePointerDown(e, node)}
                 onKeyDown={(e) => handleNodeKeyDown(e, node)}
                 style={{
@@ -439,12 +465,11 @@ export function WorkflowCanvas({
                   width: `${NODE_WIDTH}px`,
                   height: `${NODE_HEIGHT}px`,
                 }}
-                className={`absolute top-0 left-0 flex flex-col justify-between rounded-xl border p-3 transition-shadow duration-150 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${getStateBorderClasses(
+                className={`absolute top-0 left-0 flex flex-col justify-between rounded-xl border p-3 transition-shadow duration-150 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 ${getStateBorderClasses(
                   state,
                   isSelected
                 )}`}
               >
-                {/* Node Header Row */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <KindIcon
@@ -464,7 +489,6 @@ export function WorkflowCanvas({
                     </span>
                   </div>
 
-                  {/* Semantic Status Indicator (always icon + text, never hue-only) */}
                   <div className="flex items-center gap-1 text-[11px] font-medium shrink-0">
                     {state === 'running' && (
                       <span className="inline-flex items-center gap-1 text-emerald-400">
@@ -496,7 +520,6 @@ export function WorkflowCanvas({
                   </div>
                 </div>
 
-                {/* Node Title & Subtitle */}
                 <div className="min-w-0">
                   <div className="text-xs font-semibold leading-snug text-zinc-100 line-clamp-2">
                     {node.title}

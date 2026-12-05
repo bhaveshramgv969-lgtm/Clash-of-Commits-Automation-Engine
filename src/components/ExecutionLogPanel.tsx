@@ -104,9 +104,11 @@ export function ExecutionLogPanel({ logs, onSelectLogEntry }: ExecutionLogPanelP
           ).map((tab) => (
             <button
               key={tab.id}
+              id={`log-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={filter === tab.id}
+              aria-controls="execution-log-panel"
               onClick={() => setFilter(tab.id)}
               className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                 filter === tab.id
@@ -121,7 +123,12 @@ export function ExecutionLogPanel({ logs, onSelectLogEntry }: ExecutionLogPanelP
       </div>
 
       {/* Log Table */}
-      <div className="flex-1 overflow-y-auto max-h-[340px]">
+      <div
+        id="execution-log-panel"
+        role="tabpanel"
+        aria-labelledby={`log-tab-${filter}`}
+        className="flex-1 overflow-y-auto max-h-[340px]"
+      >
         {filteredLogs.length === 0 ? (
           <div className="flex h-40 flex-col items-center justify-center px-4 text-center">
             <p className="text-xs font-medium text-zinc-400">
@@ -160,16 +167,7 @@ export function ExecutionLogPanel({ logs, onSelectLogEntry }: ExecutionLogPanelP
                   <tr
                     key={entry.id}
                     onClick={() => onSelectLogEntry(entry)}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`Raid ${entry.raid_index}, ${entry.node_title}, status ${label}. Press Enter to open Step Replay JSON snapshot.`}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectLogEntry(entry);
-                      }
-                    }}
-                    className="group cursor-pointer transition-colors hover:bg-zinc-900/80 focus-visible:bg-zinc-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-emerald-400"
+                    className="group cursor-pointer transition-colors hover:bg-zinc-900/80"
                   >
                     <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-300 tabular-nums whitespace-nowrap">
                       #{entry.raid_index}
@@ -189,14 +187,22 @@ export function ExecutionLogPanel({ logs, onSelectLogEntry }: ExecutionLogPanelP
                       {trophyStr}
                     </td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${className}`}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectLogEntry(entry);
+                        }}
+                        aria-label={`Inspect Raid ${entry.raid_index}, ${entry.node_title}, status ${label}`}
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer ${className}`}
+                      >
                         <Icon className="h-3 w-3" aria-hidden="true" />
                         <span>{label}</span>
                         <ChevronRight
                           className="h-3 w-3 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-300"
                           aria-hidden="true"
                         />
-                      </span>
+                      </button>
                     </td>
                   </tr>
                 );

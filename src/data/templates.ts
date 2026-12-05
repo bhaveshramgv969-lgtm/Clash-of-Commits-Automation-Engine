@@ -1,3 +1,4 @@
+import { SIMULATION } from '../config/constants';
 import { BaseBuilding, EnemyBase, WorkflowTemplate } from '../types/workflow';
 
 export const DEFAULT_DEAD_BASE_EVALUATOR = `// Evaluates scouted base telemetry inside a timeout-protected Web Worker.
@@ -71,7 +72,7 @@ export const STARTER_TEMPLATES: WorkflowTemplate[] = [
         y: 238,
         config: {
           stepActionTag: 'RETURN_DUMP_WALLS',
-          wallDumpThreshold: 4000000,
+          wallDumpThreshold: SIMULATION.DEFAULT_WALL_DUMP_THRESHOLD,
         },
       },
       {
@@ -196,7 +197,7 @@ export const STARTER_TEMPLATES: WorkflowTemplate[] = [
         y: 238,
         config: {
           stepActionTag: 'RETURN_DUMP_WALLS',
-          wallDumpThreshold: 3500000,
+          wallDumpThreshold: SIMULATION.TROPHY_PUSH_WALL_DUMP_THRESHOLD,
         },
       },
       {

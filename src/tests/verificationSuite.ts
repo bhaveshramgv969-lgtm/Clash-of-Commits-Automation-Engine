@@ -1,27 +1,45 @@
+import {
+  INITIAL_GUARDRAILS,
+  INITIAL_RESOURCES,
+  STORAGE_KEYS,
+  TIMING,
+} from '../config/constants';
 import { generateEnemyBase } from '../data/templates';
-import { ExecutionCheckpoint, VerificationTestResult } from '../types/workflow';
 import {
   buildIdempotencyKey,
   clearCheckpoints,
   computeRecoveryPlan,
-  INITIAL_GUARDRAILS,
-  INITIAL_RESOURCES,
   isCheckpointDone,
   readCheckpoints,
   upsertCheckpoint,
-} from './checkpointStore';
-import { checkGemSpendGuardrail, checkLoopGuardrails } from './guardrails';
-import { buildSandboxContext, evaluateConditionInSandbox } from './sandboxEvaluator';
+} from '../engine/checkpointStore';
+import {
+  checkGemSpendGuardrail,
+  checkLoopGuardrails,
+  enforceResourceInvariants,
+} from '../engine/guardrails';
+import {
+  buildSandboxContext,
+  evaluateConditionInSandbox,
+} from '../security/sandboxEvaluator';
+import { safeJsonParse, validatePredicateCode } from '../security/validators';
+import { ExecutionCheckpoint, VerificationTestResult } from '../types/workflow';
 
-const TEST_STORAGE_KEY = '__clashflow_self_test_checkpoints';
-
+/**
+ * Executes live in-browser automated assertions verifying state persistence,
+ * idempotent crash recovery, Web Worker infinite-loop termination, prototype
+ * pollution rejection, forbidden global blocking, and Zero-Gem-Spend circuit breakers.
+ *
+ * @returns Promise resolving to structured PASS/FAIL rubric verification results.
+ */
 export async function runVerificationSuite(): Promise<VerificationTestResult[]> {
   const results: VerificationTestResult[] = [];
+  const testKey = STORAGE_KEYS.TEST_CHECKPOINTS;
 
-  // Test 1: Step Checkpoint Persistence
+  // 1. Step Checkpoint Persistence
   {
     const t0 = performance.now();
-    clearCheckpoints(TEST_STORAGE_KEY);
+    clearCheckpoints(testKey);
     const runId = 'test-run-persist';
     const key = buildIdempotencyKey(runId, 1, 'node-action-search', 1);
 
@@ -37,16 +55,16 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
       resources: { ...INITIAL_RESOURCES },
       base: null,
     };
-    upsertCheckpoint(cpPending, TEST_STORAGE_KEY);
+    upsertCheckpoint(cpPending, testKey);
 
     const cpDone: ExecutionCheckpoint = {
       ...cpPending,
       status: 'DONE',
       timestamp: Date.now() + 10,
     };
-    upsertCheckpoint(cpDone, TEST_STORAGE_KEY);
+    upsertCheckpoint(cpDone, testKey);
 
-    const stored = readCheckpoints(TEST_STORAGE_KEY);
+    const stored = readCheckpoints(testKey);
     const match = stored.find((c) => c.idempotency_key === key);
     const passed =
       stored.length === 1 &&
@@ -62,21 +80,20 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
       passed,
       durationMs: Math.round(performance.now() - t0),
       detail: passed
-        ? `Verified PENDING -> DONE transition persisted to localStorage (${key}).`
+        ? `Verified PENDING -> DONE transition persisted and schema-validated (${key}).`
         : 'Failed to persist or retrieve step checkpoint schema.',
     });
-    clearCheckpoints(TEST_STORAGE_KEY);
+    clearCheckpoints(testKey);
   }
 
-  // Test 2: Crash Recovery Without Duplicate Raid Counting
+  // 2. Crash Recovery Without Duplicate Raid Counting
   {
     const t0 = performance.now();
-    clearCheckpoints(TEST_STORAGE_KEY);
+    clearCheckpoints(testKey);
     const runId = 'test-run-recovery';
     const deployKey = buildIdempotencyKey(runId, 1, 'node-action-deploy', 1);
     const wallsKey = buildIdempotencyKey(runId, 1, 'node-action-walls', 1);
 
-    // Step 1: Deploy finished DONE
     upsertCheckpoint(
       {
         run_id: runId,
@@ -90,10 +107,9 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
         resources: { ...INITIAL_RESOURCES, gold: INITIAL_RESOURCES.gold + 450000 },
         base: null,
       },
-      TEST_STORAGE_KEY
+      testKey
     );
 
-    // Step 2: Walls interrupted mid-flight (PENDING)
     upsertCheckpoint(
       {
         run_id: runId,
@@ -107,24 +123,22 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
         resources: { ...INITIAL_RESOURCES, gold: INITIAL_RESOURCES.gold + 450000 },
         base: null,
       },
-      TEST_STORAGE_KEY
+      testKey
     );
 
-    // Simulate idempotent replay after crash
     let appliedLootCount = 0;
     let totalGoldDelta = 0;
     const applyDeployRewardOnce = () => {
-      if (!isCheckpointDone(deployKey, TEST_STORAGE_KEY)) {
+      if (!isCheckpointDone(deployKey, testKey)) {
         appliedLootCount += 1;
         totalGoldDelta += 450000;
       }
     };
 
-    // Call twice during simulated recovery
     applyDeployRewardOnce();
     applyDeployRewardOnce();
 
-    const plan = computeRecoveryPlan(runId, 'node-trigger-army', TEST_STORAGE_KEY);
+    const plan = computeRecoveryPlan(runId, 'node-trigger-army', testKey);
     const passed =
       appliedLootCount === 0 &&
       totalGoldDelta === 0 &&
@@ -143,15 +157,19 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
         ? `Skipped ${plan.skippedDoneCount} DONE checkpoint via idempotency key; resumed cleanly at "${plan.resumeStepId}" with 0 duplicate loot.`
         : 'Recovery either re-applied DONE loot or resumed at wrong step.',
     });
-    clearCheckpoints(TEST_STORAGE_KEY);
+    clearCheckpoints(testKey);
   }
 
-  // Test 3: Infinite-Loop Sandbox Timeout Protection
+  // 3. Infinite-Loop Sandbox Timeout Protection
   {
     const t0 = performance.now();
     const base = generateEnemyBase(true);
     const ctx = buildSandboxContext(base, INITIAL_RESOURCES, INITIAL_GUARDRAILS);
-    const evalResult = await evaluateConditionInSandbox('while(true) {}', ctx, 150);
+    const evalResult = await evaluateConditionInSandbox(
+      'while(true) {}',
+      ctx,
+      TIMING.SANDBOX_TIMEOUT_MS
+    );
 
     const passed = !evalResult.ok && evalResult.timedOut && evalResult.durationMs < 600;
     results.push({
@@ -161,18 +179,53 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
       passed,
       durationMs: Math.round(performance.now() - t0),
       detail: passed
-        ? `Terminated "while(true){}" worker in ${evalResult.durationMs}ms without blocking UI thread.`
+        ? `Terminated "while(true){}" Blob Worker in ${evalResult.durationMs}ms without blocking UI thread.`
         : `Sandbox did not terminate infinite loop as expected (${evalResult.error ?? 'no error'}).`,
     });
   }
 
-  // Test 4: Zero-Gem-Spend Circuit Breaker Enforcement + Trophy Floor Check
+  // 4. Prototype Pollution & Forbidden Sandbox Global Rejection
+  {
+    const t0 = performance.now();
+    const pollutedParse = safeJsonParse<unknown>('{"__proto__":{"polluted":true}}');
+    const forbiddenFetch = validatePredicateCode('return fetch("https://example.com");');
+    const forbiddenEval = validatePredicateCode('return eval("1+1") === 2;');
+
+    clearCheckpoints(testKey);
+    localStorage.setItem(testKey, '{"__proto__":{"admin":true}}');
+    const hydrated = readCheckpoints(testKey);
+    clearCheckpoints(testKey);
+
+    const passed =
+      !pollutedParse.ok &&
+      !forbiddenFetch.ok &&
+      !forbiddenEval.ok &&
+      hydrated.length === 0;
+
+    results.push({
+      id: 'test-security-validation',
+      name: 'Tampered Checkpoint, Prototype Pollution & Forbidden Global Guard',
+      category: 'Security Hardening',
+      passed,
+      durationMs: Math.round(performance.now() - t0),
+      detail: passed
+        ? 'Rejected __proto__ JSON payload, malformed storage hydration, and forbidden fetch/eval predicate tokens.'
+        : 'Security validator failed to reject polluted payload or forbidden token.',
+    });
+  }
+
+  // 5. Zero-Gem-Spend Circuit Breaker (UI + Reducer) & Trophy Floor Halt
   {
     const t0 = performance.now();
     const gemCheck = checkGemSpendGuardrail(25, 'Instant Train Army', {
       ...INITIAL_GUARDRAILS,
       zeroGemSpendLock: true,
     });
+    const invariantCheck = enforceResourceInvariants(
+      INITIAL_RESOURCES,
+      { ...INITIAL_RESOURCES, gems: INITIAL_RESOURCES.gems - 50 },
+      { ...INITIAL_GUARDRAILS, zeroGemSpendLock: true }
+    );
     const floorCheck = checkLoopGuardrails(
       2,
       { ...INITIAL_RESOURCES, trophies: 1750 },
@@ -182,17 +235,19 @@ export async function runVerificationSuite(): Promise<VerificationTestResult[]> 
     const passed =
       gemCheck.allowed === false &&
       gemCheck.gemsSpent === 0 &&
+      invariantCheck.gemViolationBlocked === true &&
+      invariantCheck.safeResources.gems === INITIAL_RESOURCES.gems &&
       floorCheck.canContinue === false &&
       floorCheck.haltReason === 'MIN_TROPHY_FLOOR';
 
     results.push({
       id: 'test-zero-gem-circuit-breaker',
-      name: 'Zero-Gem-Spend & Trophy Floor Circuit Breakers',
+      name: 'Zero-Gem-Spend (UI + Reducer) & Trophy Floor Circuit Breakers',
       category: 'Safety Guardrails',
       passed,
       durationMs: Math.round(performance.now() - t0),
       detail: passed
-        ? `Blocked 25-Gem spend (gemsSpent=0) and halted run when trophies (1750) fell below floor (1800).`
+        ? 'Blocked 25-Gem UI action, enforced reducer-level gem lock invariant, and halted run below trophy floor.'
         : 'Safety circuit breaker failed to block gem spend or enforce trophy floor.',
     });
   }

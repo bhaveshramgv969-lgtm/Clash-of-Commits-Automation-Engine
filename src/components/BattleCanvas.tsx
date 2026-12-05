@@ -10,6 +10,7 @@ import {
   Trophy,
   WifiOff,
 } from 'lucide-react';
+import { GEOMETRY, SIMULATION, TIMING } from '../config/constants';
 import { EnemyBase, EnginePhase, ResourceSnapshot } from '../types/workflow';
 
 interface BattleCanvasProps {
@@ -26,12 +27,9 @@ interface BattleCanvasProps {
 interface SimTroop {
   x: number;
   y: number;
-  vx: number;
-  vy: number;
   kind: 'barb' | 'archer' | 'giant';
   targetX: number;
   targetY: number;
-  phaseOffset: number;
 }
 
 interface FloatingLoot {
@@ -47,15 +45,18 @@ interface SpellRing {
   y: number;
   radius: number;
   color: string;
-  alpha: number;
 }
 
 function formatCompact(n: number): string {
-  if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
   return String(n);
 }
 
+/**
+ * Renders the simulated Clash of Clans village `<canvas>`, live resource HUD,
+ * enemy scouting telemetry, and the blocking "Connection Lost" anomaly modal.
+ */
 export function BattleCanvas({
   resources,
   currentBase,
@@ -67,15 +68,18 @@ export function BattleCanvas({
   reconnectCountdownSec,
 }: BattleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const reconnectBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Store latest props in refs so the 60fps canvas loop never tears down on React state updates
   const stateRef = useRef({
     currentBase,
     activeActionTag,
     phase,
     deploymentPattern,
   });
-  stateRef.current = { currentBase, activeActionTag, phase, deploymentPattern };
+
+  useEffect(() => {
+    stateRef.current = { currentBase, activeActionTag, phase, deploymentPattern };
+  }, [currentBase, activeActionTag, phase, deploymentPattern]);
 
   const simRef = useRef<{
     troops: SimTroop[];
@@ -96,6 +100,12 @@ export function BattleCanvas({
   });
 
   useEffect(() => {
+    if (phase === 'CONNECTION_LOST') {
+      reconnectBtnRef.current?.focus();
+    }
+  }, [phase]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -107,75 +117,62 @@ export function BattleCanvas({
     const spawnTroops = (base: EnemyBase, pattern: string) => {
       const troops: SimTroop[] = [];
       const targets = base.buildings.filter((b) => b.type !== 'wall');
-      const count = 26;
 
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < SIMULATION.TROOP_COUNT_PER_WAVE; i++) {
         const side = i % 4;
-        let sx = 40;
-        let sy = 40;
+        let sx: number;
+        let sy: number;
         if (pattern === 'GIANT_WIZARD_CORE') {
-          // Funnel from bottom-left & bottom-right
           sx = i % 2 === 0 ? 70 + Math.random() * 60 : 410 + Math.random() * 60;
           sy = 270 + Math.random() * 25;
+        } else if (side === 0) {
+          sx = 50 + Math.random() * 440;
+          sy = 22;
+        } else if (side === 1) {
+          sx = 515;
+          sy = 25 + Math.random() * 260;
+        } else if (side === 2) {
+          sx = 50 + Math.random() * 440;
+          sy = 290;
         } else {
-          if (side === 0) {
-            sx = 50 + Math.random() * 440;
-            sy = 22;
-          } else if (side === 1) {
-            sx = 515;
-            sy = 25 + Math.random() * 260;
-          } else if (side === 2) {
-            sx = 50 + Math.random() * 440;
-            sy = 290;
-          } else {
-            sx = 25;
-            sy = 25 + Math.random() * 260;
-          }
+          sx = 25;
+          sy = 25 + Math.random() * 260;
         }
 
-        const t =
-          targets.length > 0
-            ? targets[i % targets.length]
-            : { gx: 5, gy: 5 };
-        const tx = 60 + (t.gx / 10) * 420;
-        const ty = 30 + (t.gy / 10) * 250;
+        const t = targets.length > 0 ? targets[i % targets.length] : { gx: 5, gy: 5 };
+        const tx = GEOMETRY.GRID_LEFT + (t.gx / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_WIDTH;
+        const ty = GEOMETRY.GRID_TOP + (t.gy / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_HEIGHT;
 
         const kind: SimTroop['kind'] =
           i % 6 === 0 ? 'giant' : i % 2 === 0 ? 'archer' : 'barb';
 
-        troops.push({
-          x: sx,
-          y: sy,
-          vx: 0,
-          vy: 0,
-          kind,
-          targetX: tx,
-          targetY: ty,
-          phaseOffset: Math.random() * Math.PI * 2,
-        });
+        troops.push({ x: sx, y: sy, kind, targetX: tx, targetY: ty });
       }
 
       simRef.current.troops = troops;
       simRef.current.rings = [
-        { x: 270, y: 155, radius: 18, color: 'rgba(168, 85, 247, 0.45)', alpha: 0.9 },
-        { x: 180, y: 120, radius: 14, color: 'rgba(250, 204, 21, 0.35)', alpha: 0.8 },
+        { x: 270, y: 155, radius: 18, color: 'rgba(168, 85, 247, 0.45)' },
+        { x: 180, y: 120, radius: 14, color: 'rgba(250, 204, 21, 0.35)' },
       ];
       simRef.current.floats = [];
       simRef.current.battleProgress = 0;
     };
 
     const draw = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const dt = Math.min((now - lastTime) / 1000, TIMING.MAX_FRAME_DELTA_SEC);
       lastTime = now;
 
-      const { currentBase: base, activeActionTag: actionTag, phase: engPhase, deploymentPattern: pattern } =
-        stateRef.current;
+      const {
+        currentBase: base,
+        activeActionTag: actionTag,
+        phase: engPhase,
+        deploymentPattern: pattern,
+      } = stateRef.current;
       const sim = simRef.current;
 
       const w = canvas.width;
       const h = canvas.height;
 
-      // Reset simulation entities on new base or deploy trigger
       if (base && base.id !== sim.lastBaseId) {
         sim.lastBaseId = base.id;
         sim.troops = [];
@@ -189,40 +186,44 @@ export function BattleCanvas({
       }
       sim.lastActionTag = actionTag;
 
-      // Background turf (tactical muted moss/slate grass)
       ctx.fillStyle = '#0e1712';
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle tactical village grid
-      const gridLeft = 56;
-      const gridTop = 26;
-      const gridW = 428;
-      const gridH = 258;
-
       ctx.fillStyle = '#122119';
-      ctx.fillRect(gridLeft, gridTop, gridW, gridH);
+      ctx.fillRect(
+        GEOMETRY.GRID_LEFT,
+        GEOMETRY.GRID_TOP,
+        GEOMETRY.GRID_WIDTH,
+        GEOMETRY.GRID_HEIGHT
+      );
 
       ctx.strokeStyle = 'rgba(52, 211, 153, 0.08)';
       ctx.lineWidth = 1;
-      for (let gx = 0; gx <= 10; gx++) {
-        const px = gridLeft + (gx / 10) * gridW;
+      for (let gx = 0; gx <= GEOMETRY.GRID_DIVISIONS; gx++) {
+        const px =
+          GEOMETRY.GRID_LEFT + (gx / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_WIDTH;
         ctx.beginPath();
-        ctx.moveTo(px, gridTop);
-        ctx.lineTo(px, gridTop + gridH);
+        ctx.moveTo(px, GEOMETRY.GRID_TOP);
+        ctx.lineTo(px, GEOMETRY.GRID_TOP + GEOMETRY.GRID_HEIGHT);
         ctx.stroke();
       }
-      for (let gy = 0; gy <= 10; gy++) {
-        const py = gridTop + (gy / 10) * gridH;
+      for (let gy = 0; gy <= GEOMETRY.GRID_DIVISIONS; gy++) {
+        const py =
+          GEOMETRY.GRID_TOP + (gy / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_HEIGHT;
         ctx.beginPath();
-        ctx.moveTo(gridLeft, py);
-        ctx.lineTo(gridLeft + gridW, py);
+        ctx.moveTo(GEOMETRY.GRID_LEFT, py);
+        ctx.lineTo(GEOMETRY.GRID_LEFT + GEOMETRY.GRID_WIDTH, py);
         ctx.stroke();
       }
 
-      // Perimeter deployment boundary
       ctx.strokeStyle = 'rgba(245, 158, 11, 0.25)';
       ctx.setLineDash([5, 5]);
-      ctx.strokeRect(gridLeft - 14, gridTop - 10, gridW + 28, gridH + 20);
+      ctx.strokeRect(
+        GEOMETRY.GRID_LEFT - 14,
+        GEOMETRY.GRID_TOP - 10,
+        GEOMETRY.GRID_WIDTH + 28,
+        GEOMETRY.GRID_HEIGHT + 20
+      );
       ctx.setLineDash([]);
 
       if (base) {
@@ -231,11 +232,12 @@ export function BattleCanvas({
           sim.battleProgress = Math.min(1, sim.battleProgress + dt * 0.72);
         }
 
-        // Draw walls first
         for (const b of base.buildings) {
           if (b.type !== 'wall') continue;
-          const bx = gridLeft + (b.gx / 10) * gridW;
-          const by = gridTop + (b.gy / 10) * gridH;
+          const bx =
+            GEOMETRY.GRID_LEFT + (b.gx / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_WIDTH;
+          const by =
+            GEOMETRY.GRID_TOP + (b.gy / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_HEIGHT;
           ctx.fillStyle = '#3f3f46';
           ctx.fillRect(bx - 5, by - 5, 10, 10);
           ctx.strokeStyle = '#71717a';
@@ -243,13 +245,13 @@ export function BattleCanvas({
           ctx.strokeRect(bx - 5, by - 5, 10, 10);
         }
 
-        // Draw structures
         for (const b of base.buildings) {
           if (b.type === 'wall') continue;
-          const bx = gridLeft + (b.gx / 10) * gridW;
-          const by = gridTop + (b.gy / 10) * gridH;
+          const bx =
+            GEOMETRY.GRID_LEFT + (b.gx / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_WIDTH;
+          const by =
+            GEOMETRY.GRID_TOP + (b.gy / GEOMETRY.GRID_DIVISIONS) * GEOMETRY.GRID_HEIGHT;
 
-          // Simulated damage during deployment
           const damageRatio = isDeploying
             ? b.type === 'elixir_collector' || b.type === 'gold_storage'
               ? Math.min(1, sim.battleProgress * 1.25)
@@ -292,7 +294,6 @@ export function BattleCanvas({
             ctx.textAlign = 'center';
             ctx.fillText('E', bx, by + 3);
           } else {
-            // Defenses
             ctx.fillStyle = base.isDead ? '#27272a' : '#334155';
             ctx.fillRect(bx - 9, by - 9, 18, 18);
             ctx.strokeStyle = base.isDead ? '#52525b' : '#f43f5e';
@@ -308,7 +309,6 @@ export function BattleCanvas({
             );
           }
 
-          // Health bar during attack
           if (damageRatio > 0 && !isRuined) {
             const hpPct = Math.max(0.08, 1 - damageRatio);
             ctx.fillStyle = '#18181b';
@@ -318,7 +318,6 @@ export function BattleCanvas({
           }
         }
 
-        // Spell rings during deployment
         if (isDeploying) {
           for (const ring of sim.rings) {
             if (engPhase === 'RUNNING') {
@@ -334,7 +333,6 @@ export function BattleCanvas({
           }
         }
 
-        // Animated troops
         if (isDeploying || sim.troops.length > 0) {
           for (const troop of sim.troops) {
             if (engPhase === 'RUNNING' && isDeploying) {
@@ -342,10 +340,16 @@ export function BattleCanvas({
               const dy = troop.targetY - troop.y;
               const dist = Math.hypot(dx, dy);
               if (dist > 6) {
-                const speed = troop.kind === 'giant' ? 42 : 76;
+                const speed =
+                  troop.kind === 'giant'
+                    ? SIMULATION.GIANT_SPEED_PX
+                    : SIMULATION.INFANTRY_SPEED_PX;
                 troop.x += (dx / dist) * speed * dt;
                 troop.y += (dy / dist) * speed * dt;
-              } else if (Math.random() < dt * 1.4 && sim.floats.length < 14) {
+              } else if (
+                Math.random() < dt * 1.4 &&
+                sim.floats.length < SIMULATION.MAX_FLOATING_LOOT_LABELS
+              ) {
                 sim.floats.push({
                   x: troop.x + (Math.random() - 0.5) * 14,
                   y: troop.y - 8,
@@ -356,7 +360,6 @@ export function BattleCanvas({
               }
             }
 
-            // Draw troop dot + ring
             ctx.beginPath();
             const r = troop.kind === 'giant' ? 5.5 : 3.8;
             ctx.arc(troop.x, troop.y, r, 0, Math.PI * 2);
@@ -373,7 +376,6 @@ export function BattleCanvas({
           }
         }
 
-        // Floating loot popups
         for (let i = sim.floats.length - 1; i >= 0; i--) {
           const f = sim.floats[i];
           f.y -= dt * 24;
@@ -390,16 +392,17 @@ export function BattleCanvas({
           ctx.globalAlpha = 1;
         }
       } else {
-        // Home village idle preview message
         ctx.fillStyle = 'rgba(244, 244, 245, 0.72)';
         ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('Home Village Ready — Start Workflow to Scout Targets', w / 2, h / 2);
       }
 
-      // Scouting Radar Overlay during Match Search or Condition Evaluation
-      if ((actionTag === 'SEARCH_MATCH' || actionTag === 'EVALUATE_BASE') && engPhase === 'RUNNING') {
-        sim.scanY = (sim.scanY + dt * 190) % h;
+      if (
+        (actionTag === 'SEARCH_MATCH' || actionTag === 'EVALUATE_BASE') &&
+        engPhase === 'RUNNING'
+      ) {
+        sim.scanY = (sim.scanY + dt * SIMULATION.SCANLINE_SPEED_PX) % h;
         const grad = ctx.createLinearGradient(0, sim.scanY - 24, 0, sim.scanY + 4);
         grad.addColorStop(0, 'rgba(16, 185, 129, 0)');
         grad.addColorStop(1, 'rgba(16, 185, 129, 0.28)');
@@ -414,7 +417,6 @@ export function BattleCanvas({
         ctx.stroke();
       }
 
-      // Top-left Canvas Stage Label
       ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
       ctx.fillRect(10, 10, 198, 22);
       ctx.strokeStyle = 'rgba(63, 63, 70, 0.8)';
@@ -442,13 +444,24 @@ export function BattleCanvas({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const canvasSummary = currentBase
+    ? `Target village ${currentBase.villageName}, Town Hall ${currentBase.thLevel}, ${
+        currentBase.isDead ? 'Dead Base' : 'Active Base'
+      }, ${formatCompact(currentBase.gold)} Gold, ${formatCompact(
+        currentBase.elixir
+      )} Elixir, ${currentBase.trophyOffer} trophies.`
+    : 'Home village simulation ready.';
+
   return (
     <section
       aria-label="Live Battle Testbed"
       className="flex flex-col border-b border-zinc-800 bg-zinc-950"
     >
       {/* Live HUD Counters */}
-      <div className="grid grid-cols-5 divide-x divide-zinc-800 border-b border-zinc-800 bg-zinc-900/50">
+      <div
+        className="grid grid-cols-5 divide-x divide-zinc-800 border-b border-zinc-800 bg-zinc-900/50"
+        aria-label="Village resource counters"
+      >
         <div className="px-3 py-2">
           <div className="flex items-center gap-1 text-[11px] text-zinc-400">
             <Coins className="h-3 w-3 text-amber-400" aria-hidden="true" />
@@ -505,22 +518,31 @@ export function BattleCanvas({
 
       {/* Simulated Village Canvas + Blocking Chaos Modal */}
       <div className="relative bg-zinc-950 p-3">
+        <p id="battle-canvas-summary" className="sr-only">
+          {canvasSummary}
+        </p>
         <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
           <canvas
             ref={canvasRef}
-            width={540}
-            height={310}
+            width={GEOMETRY.BATTLE_CANVAS_WIDTH}
+            height={GEOMETRY.BATTLE_CANVAS_HEIGHT}
+            role="img"
             aria-label="Simulated Clash of Clans Village Battle Canvas"
+            aria-describedby="battle-canvas-summary"
             className="block w-full h-auto aspect-[540/310]"
           />
 
-          {/* Blocking "Connection Lost" Anomaly Modal over Canvas */}
           {phase === 'CONNECTION_LOST' && (
             <div
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="connection-lost-title"
               aria-describedby="connection-lost-desc"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  onDismissConnectionLost();
+                }
+              }}
               className="absolute inset-0 z-20 flex items-center justify-center bg-zinc-950/85 p-4"
             >
               <div className="w-full max-w-sm rounded-xl border border-amber-500/50 bg-zinc-900 p-4 text-center shadow-2xl">
@@ -541,6 +563,7 @@ export function BattleCanvas({
                 </p>
                 <div className="mt-3 flex flex-col items-center gap-2">
                   <button
+                    ref={reconnectBtnRef}
                     type="button"
                     onClick={onDismissConnectionLost}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 cursor-pointer"
@@ -549,7 +572,10 @@ export function BattleCanvas({
                     <span>Reconnect &amp; Resume</span>
                   </button>
                   {reconnectCountdownSec !== null && (
-                    <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                    <span
+                      aria-live="polite"
+                      className="font-mono text-[11px] text-amber-300 tabular-nums"
+                    >
                       Auto-recovery handshake in {reconnectCountdownSec}s...
                     </span>
                   )}
@@ -559,7 +585,6 @@ export function BattleCanvas({
           )}
         </div>
 
-        {/* Enemy Base Scout Telemetry Bar */}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs">
           {currentBase ? (
             <>

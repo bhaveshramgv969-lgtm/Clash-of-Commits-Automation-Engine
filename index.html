@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
     <title>ClashFlow — Unbreakable CoC Raid Automation Engine</title>
     <meta name="description" content="Fault-tolerant n8n-style visual workflow automation engine for Clash of Clans raid orchestration with step-level checkpointing, chaos recovery, sandboxed JS evaluation, and live battle simulation." />
     <meta property="og:title" content="ClashFlow — Unbreakable CoC Raid Automation Engine" />

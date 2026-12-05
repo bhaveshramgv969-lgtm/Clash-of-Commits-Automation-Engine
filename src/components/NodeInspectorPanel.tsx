@@ -8,17 +8,18 @@ import {
   Sliders,
   Sparkles,
 } from 'lucide-react';
+import { LIMITS, TIMING } from '../config/constants';
+import {
+  buildSandboxContext,
+  evaluateConditionInSandbox,
+  SandboxEvalResult,
+} from '../security/sandboxEvaluator';
 import {
   EnemyBase,
   ResourceSnapshot,
   SafetyGuardrails,
   WorkflowNode,
 } from '../types/workflow';
-import {
-  buildSandboxContext,
-  evaluateConditionInSandbox,
-  SandboxEvalResult,
-} from '../utils/sandboxEvaluator';
 
 interface NodeInspectorPanelProps {
   selectedNode: WorkflowNode | undefined;
@@ -27,11 +28,15 @@ interface NodeInspectorPanelProps {
   onUpdateNodeConfig: (nodeId: string, patch: Partial<WorkflowNode['config']>) => void;
   onTestGemBoostAttempt: () => void;
   guardrails: SafetyGuardrails;
-  onChangeGuardrails: (next: SafetyGuardrails) => void;
+  onChangeGuardrails: (next: Partial<SafetyGuardrails>) => void;
   currentBase: EnemyBase | null;
   resources: ResourceSnapshot;
 }
 
+/**
+ * Displays the selected node configuration, timeout-protected JavaScript predicate
+ * sandbox editor, and Hard Safety Guardrails panel.
+ */
 export function NodeInspectorPanel({
   selectedNode,
   evaluatorCode,
@@ -62,7 +67,7 @@ export function NodeInspectorPanel({
     };
     setTestingSandbox(true);
     const ctx = buildSandboxContext(targetBase, resources, guardrails);
-    const res = await evaluateConditionInSandbox(codeToRun, ctx, 180);
+    const res = await evaluateConditionInSandbox(codeToRun, ctx, TIMING.SANDBOX_TIMEOUT_MS);
     setSandboxTestResult(res);
     setTestingSandbox(false);
   };
@@ -96,7 +101,9 @@ export function NodeInspectorPanel({
                 className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
               >
                 <Code2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                <span>Sandboxed Loot Evaluator (Web Worker · 180ms timeout)</span>
+                <span>
+                  Sandboxed Loot Evaluator (Blob Worker · {TIMING.SANDBOX_TIMEOUT_MS}ms timeout)
+                </span>
               </label>
               <div className="flex items-center gap-2">
                 <button
@@ -122,14 +129,19 @@ export function NodeInspectorPanel({
               </div>
             </div>
 
+            <p id="sandbox-code-hint" className="sr-only">
+              Enter a JavaScript boolean expression using base, army, resources, and guardrails. Maximum {LIMITS.MAX_PREDICATE_LENGTH} characters. Network and global evaluation APIs are blocked.
+            </p>
             <textarea
               id="sandbox-code-editor"
               value={evaluatorCode}
+              maxLength={LIMITS.MAX_PREDICATE_LENGTH}
               onChange={(e) => onChangeEvaluatorCode(e.target.value)}
               rows={4}
               spellCheck={false}
               aria-label="Custom JavaScript condition snippet"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              aria-describedby="sandbox-code-hint"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
             />
 
             {sandboxTestResult && (
@@ -147,7 +159,7 @@ export function NodeInspectorPanel({
                     ? `Evaluated cleanly -> ${sandboxTestResult.result ? 'TRUE (Deploy Army)' : 'FALSE (Click Next)'}`
                     : sandboxTestResult.timedOut
                     ? `TIMEOUT PROTECTED: ${sandboxTestResult.error}`
-                    : `SANDBOX ERROR: ${sandboxTestResult.error}`}
+                    : `SANDBOX BLOCKED: ${sandboxTestResult.error}`}
                 </span>
                 <span className="font-mono tabular-nums shrink-0 text-[11px]">
                   {sandboxTestResult.durationMs}ms
@@ -157,9 +169,7 @@ export function NodeInspectorPanel({
           </div>
         ) : selectedNode ? (
           <div className="flex flex-col gap-3">
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              {selectedNode.subtitle}
-            </p>
+            <p className="text-xs text-zinc-400 leading-relaxed">{selectedNode.subtitle}</p>
 
             {selectedNode.config.stepActionTag === 'DEPLOY_ARMY' && (
               <div className="flex flex-col gap-1.5">
@@ -180,11 +190,11 @@ export function NodeInspectorPanel({
                         | 'SNEAKY_GOBLIN_SNIPE',
                     })
                   }
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 >
                   <option value="BARCH_PERIMETER">4-Side Barch + Giants Perimeter Sweep</option>
                   <option value="GIANT_WIZARD_CORE">Giant-Wizard Funnel + Rage Core Push</option>
-                  <option value="SNEAKY_GOBLIN_SNIPE">Precision Collector & TH Snipe</option>
+                  <option value="SNEAKY_GOBLIN_SNIPE">Precision Collector &amp; TH Snipe</option>
                 </select>
               </div>
             )}
@@ -195,7 +205,8 @@ export function NodeInspectorPanel({
                   Circuit Breaker Test: Gem-Spend Action
                 </div>
                 <div className="text-[11px] text-zinc-400">
-                  Simulates an automated &ldquo;Instant Train / Boost&rdquo; call costing 25 Gems.
+                  Simulates an automated &ldquo;Instant Train / Boost&rdquo; call costing{' '}
+                  {LIMITS.DEFAULT_GEM_BOOST_COST} Gems.
                 </div>
               </div>
               <button
@@ -204,7 +215,7 @@ export function NodeInspectorPanel({
                 className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Attempt 25-Gem Spend</span>
+                <span>Attempt {LIMITS.DEFAULT_GEM_BOOST_COST}-Gem Spend</span>
               </button>
             </div>
           </div>
@@ -238,8 +249,10 @@ export function NodeInspectorPanel({
         {/* Zero-Gem-Spend Lock */}
         <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2.5">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-zinc-100">Zero-Gem-Spend Lock</div>
-            <div className="text-[11px] text-zinc-400">
+            <div id="gem-lock-label" className="text-xs font-semibold text-zinc-100">
+              Zero-Gem-Spend Lock
+            </div>
+            <div id="gem-lock-desc" className="text-[11px] text-zinc-400">
               Blocks all actions attempting to consume Gems
             </div>
           </div>
@@ -247,10 +260,10 @@ export function NodeInspectorPanel({
             type="button"
             role="switch"
             aria-checked={guardrails.zeroGemSpendLock}
-            aria-label="Toggle Zero-Gem-Spend Lock"
+            aria-labelledby="gem-lock-label"
+            aria-describedby="gem-lock-desc"
             onClick={() =>
               onChangeGuardrails({
-                ...guardrails,
                 zeroGemSpendLock: !guardrails.zeroGemSpendLock,
               })
             }
@@ -280,16 +293,16 @@ export function NodeInspectorPanel({
             <input
               id="guardrail-max-raids"
               type="number"
-              min={1}
-              max={100}
+              min={LIMITS.MIN_RAID_LIMIT}
+              max={LIMITS.MAX_RAID_LIMIT}
               value={guardrails.maxRaidLimit}
+              aria-describedby="guardrail-bounds-desc"
               onChange={(e) =>
                 onChangeGuardrails({
-                  ...guardrails,
-                  maxRaidLimit: Math.max(1, Math.min(100, Number(e.target.value) || 1)),
+                  maxRaidLimit: Number(e.target.value),
                 })
               }
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
             />
           </div>
 
@@ -303,22 +316,25 @@ export function NodeInspectorPanel({
             <input
               id="guardrail-trophy-floor"
               type="number"
-              min={0}
-              max={6000}
-              step={50}
+              min={LIMITS.MIN_TROPHY_FLOOR}
+              max={LIMITS.MAX_TROPHY_FLOOR}
+              step={LIMITS.TROPHY_FLOOR_STEP}
               value={guardrails.minTrophyFloor}
+              aria-describedby="guardrail-bounds-desc"
               onChange={(e) =>
                 onChangeGuardrails({
-                  ...guardrails,
-                  minTrophyFloor: Math.max(0, Math.min(6000, Number(e.target.value) || 0)),
+                  minTrophyFloor: Number(e.target.value),
                 })
               }
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+        <div
+          id="guardrail-bounds-desc"
+          className="flex items-center gap-1.5 text-[11px] text-zinc-500"
+        >
           <AlertOctagon className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
           <span>Workflow halts automatically if trophies fall below floor or limit is met.</span>
         </div>
